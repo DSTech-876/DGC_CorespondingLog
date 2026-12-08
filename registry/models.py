@@ -106,26 +106,58 @@ class Correspondence(models.Model):
     def __str__(self):
         return f"{self.reference_id or 'Unnumbered'} — {self.description[:70]}"
 
+    NOT_ADDRESSED = "Not Addressed"
+
+    def _latest_action(self):
+        """Latest action, using prefetched_latest_action when available."""
+        if hasattr(self, "prefetched_latest_action"):
+            actions = self.prefetched_latest_action
+            return actions[0] if actions else None
+        return self.actions.first()  # Action.Meta orders by -action_date, -id
+
     @property
     def current_status(self):
         """Overall status shown in the register: the latest action's status,
-        or "Not Addressed" when no action has been logged yet.
-        
-        Uses prefetched_latest_action if available (via prefetch_related_objects),
-        otherwise queries the database."""
-        # Check if we have a prefetched latest action
-        if hasattr(self, 'prefetched_latest_action'):
-            actions = self.prefetched_latest_action
-            latest_action = actions[0] if actions else None
-            if latest_action is None:
-                return "Not Addressed"
-            return latest_action.get_status_display()
-        
-        # Fall back to querying if not prefetched
-        latest_action = self.actions.first()  # Action.Meta orders by -action_date, -id
-        if latest_action is None:
-            return "Not Addressed"
-        return latest_action.get_status_display()
+        or "Not Addressed" when no action has been logged yet."""
+        latest_action = self._latest_action()
+        if latest_action is None or not latest_action.status:
+            return self.NOT_ADDRESSED
+        return latest_action.status
+
+    @property
+    def registered_on(self):
+        """Date the item entered the register: date received/sent, falling
+        back to the date the record was created."""
+        if self.date_received_sent:
+            return self.date_received_sent
+        return timezone.localdate(self.created_at) if self.created_at else None
+
+    @property
+    def first_addressed_action(self):
+        """Earliest action that moved the item out of "Not Addressed".
+
+        Uses prefetched_first_action if available (see get_prefetch_first_action)."""
+        if hasattr(self, "prefetched_first_action"):
+            actions = self.prefetched_first_action
+            return actions[0] if actions else None
+        return addressing_actions(self.actions.all()).first()
+
+    @property
+    def turnaround_days(self):
+        """Days from registration until the status first changed from
+        "Not Addressed" to any other status; None while still not addressed."""
+        action = self.first_addressed_action
+        start = self.registered_on
+        if action is None or start is None:
+            return None
+        return max((action.action_date - start).days, 0)
+
+    @property
+    def days_outstanding(self):
+        """Days an item has been waiting while still "Not Addressed"."""
+        if self.first_addressed_action is not None or self.registered_on is None:
+            return None
+        return max((timezone.localdate() - self.registered_on).days, 0)
 
     @property
     def latest_action_text(self):
@@ -133,11 +165,7 @@ class Correspondence(models.Model):
 
         Uses prefetched_latest_action if available (via prefetch_related_objects),
         otherwise queries the database."""
-        if hasattr(self, 'prefetched_latest_action'):
-            actions = self.prefetched_latest_action
-            latest_action = actions[0] if actions else None
-        else:
-            latest_action = self.actions.first()
+        latest_action = self._latest_action()
         return latest_action.action_text if latest_action else ""
 
     @property
@@ -197,6 +225,20 @@ class ActionDirective(models.Model):
         return self.name
 
 
+class ActionStatus(models.Model):
+    """Admin-managed list of statuses offered in the action Status dropdown."""
+
+    name = models.CharField(max_length=100, unique=True)
+    sort_order = models.PositiveIntegerField(default=0, help_text="Lower numbers are listed first.")
+
+    class Meta:
+        ordering = ["sort_order", "name"]
+        verbose_name_plural = "action statuses"
+
+    def __str__(self):
+        return self.name
+
+
 class Attachment(models.Model):
     correspondence = models.ForeignKey(Correspondence, on_delete=models.CASCADE, related_name="attachments")
     file = models.FileField(upload_to="correspondence/%Y/%m/")
@@ -212,16 +254,17 @@ class Attachment(models.Model):
 
 class Action(models.Model):
     class Status(models.TextChoices):
-        OPEN = "open", "Open"
-        PENDING = "pending", "Pending"
-        COMPLETED = "completed", "Completed"
-        CLOSED = "closed", "Closed"
+        """Built-in statuses, seeded into ActionStatus; admins can add more."""
+        OPEN = "Open", "Open"
+        PENDING = "Pending", "Pending"
+        COMPLETED = "Completed", "Completed"
+        CLOSED = "Closed", "Closed"
 
     correspondence = models.ForeignKey(Correspondence, on_delete=models.CASCADE, related_name="actions")
     action_text = models.TextField()
     comment = models.TextField(blank=True, help_text="Additional notes about this action/directive.")
     action_date = models.DateField(default=timezone.localdate)
-    status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
+    status = models.CharField(max_length=100, default=Status.OPEN, help_text="Chosen from the admin-managed ActionStatus list.")
     entered_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     archived_from_to_data = models.JSONField(default=dict, blank=True, help_text="Preserves from_name, from_branch, from_position, to_branch, to_position, assigned_to after removal from the model.")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -278,6 +321,22 @@ def notify_users(message, correspondence=None, actor=None):
         Notification(recipient=user, correspondence=correspondence, message=message)
         for user in recipients
     ])
+
+
+def addressing_actions(queryset):
+    """Actions that count as addressing an item, earliest first."""
+    return queryset.exclude(status="").exclude(
+        status__iexact=Correspondence.NOT_ADDRESSED
+    ).order_by("action_date", "id")
+
+
+def get_prefetch_first_action():
+    """Prefetch the earliest addressing action as prefetched_first_action."""
+    return Prefetch(
+        "actions",
+        queryset=addressing_actions(Action.objects.all())[:1],
+        to_attr="prefetched_first_action",
+    )
 
 
 def get_prefetch_latest_action():
