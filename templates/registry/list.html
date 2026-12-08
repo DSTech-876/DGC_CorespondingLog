@@ -73,6 +73,7 @@
           <th>Description</th>
           <th>Actions &amp; directives</th>
           <th>Status</th>
+          <th title="Days from date received/registered until first addressed">Turnaround</th>
         </tr>
       </thead>
       <tbody>
@@ -96,10 +97,11 @@
                 {{ x.current_status }}
               </span>
             </td>
+            <td class="text-nowrap">{% include "registry/partials/turnaround.html" %}</td>
           </tr>
         {% empty %}
           <tr>
-            <td colspan="10">
+            <td colspan="11">
               <div class="empty-state"><i class="bi bi-search"></i> No matching records.</div>
             </td>
           </tr>

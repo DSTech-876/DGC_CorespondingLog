@@ -3,7 +3,7 @@ import os
 import re
 import socket
 import tempfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from io import BytesIO, StringIO
 from pathlib import Path
 from unittest import mock
@@ -16,7 +16,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from registry.importer import import_records, parse_rows, rows_from_stream
-from registry.models import Action, ActionDirective, AuditLog, Branch, CollectionRecord, Correspondence, Notification, Position, UserProfile
+from registry.models import Action, ActionDirective, ActionStatus, AuditLog, Branch, CollectionRecord, Correspondence, Notification, Position, UserProfile
 from registry.roles import apply_role
 
 
@@ -1326,3 +1326,82 @@ class CollectionHistoryFallbackTests(TestCase):
     def test_empty_when_nothing_recorded(self):
         item = Correspondence.objects.create()
         self.assertEqual(item.collection_history, [])
+
+
+class ActionStatusDropdownTests(TestCase):
+    """Admin-managed ActionStatus list populates the action status dropdown."""
+
+    def setUp(self):
+        self.officer = get_user_model().objects.create_user("officer8", password="pass12345!")
+        apply_role(self.officer, UserProfile.Role.OFFICER)
+        self.item = Correspondence.objects.create(sender="A", recipient="B")
+        ActionStatus.objects.create(name="Awaiting funds", sort_order=50)
+
+    def test_custom_status_can_be_selected_and_saved(self):
+        self.client.force_login(self.officer)
+        response = self.client.get(reverse("correspondence_detail", args=[self.item.pk]))
+        choices = dict(response.context["action_form"].fields["status"].widget.choices)
+        self.assertIn("Awaiting funds", choices)
+        self.assertIn("Completed", choices)
+        self.client.post(reverse("action_add", args=[self.item.pk]), {"action_text": "Review", "status": "Awaiting funds"})
+        self.assertEqual(Action.objects.get(correspondence=self.item).status, "Awaiting funds")
+        self.assertEqual(self.item.current_status, "Awaiting funds")
+
+    def test_unknown_status_is_rejected(self):
+        self.client.force_login(self.officer)
+        self.client.post(reverse("action_add", args=[self.item.pk]), {"action_text": "Review", "status": "Bogus"})
+        self.assertFalse(Action.objects.filter(correspondence=self.item).exists())
+
+    def test_removed_status_stays_selectable_when_editing(self):
+        action = Action.objects.create(correspondence=self.item, action_text="Review", status="Awaiting funds")
+        ActionStatus.objects.filter(name="Awaiting funds").delete()
+        self.client.force_login(self.officer)
+        response = self.client.post(
+            reverse("action_edit", args=[action.pk]),
+            {"action_text": "Review again", "action_date": str(action.action_date), "status": "Awaiting funds"},
+        )
+        self.assertEqual(response.status_code, 302)
+        action.refresh_from_db()
+        self.assertEqual(action.action_text, "Review again")
+
+
+class TurnaroundTimeTests(TestCase):
+    """Turnaround = days from registration until the status first leaves "Not Addressed"."""
+
+    def setUp(self):
+        self.officer = get_user_model().objects.create_user("officer9", password="pass12345!")
+        apply_role(self.officer, UserProfile.Role.OFFICER)
+        self.received = date(2026, 1, 5)
+        self.item = Correspondence.objects.create(sender="A", recipient="B", date_received_sent=self.received)
+
+    def test_not_addressed_item_has_no_turnaround_but_counts_days_outstanding(self):
+        self.assertIsNone(self.item.turnaround_days)
+        self.assertEqual(self.item.days_outstanding, (date.today() - self.received).days)
+
+    def test_turnaround_uses_first_action_date(self):
+        Action.objects.create(correspondence=self.item, action_text="A", action_date=self.received + timedelta(days=3))
+        Action.objects.create(correspondence=self.item, action_text="B", action_date=self.received + timedelta(days=9), status="Completed")
+        self.assertEqual(self.item.turnaround_days, 3)
+        self.assertIsNone(self.item.days_outstanding)
+
+    def test_actions_marked_not_addressed_do_not_count(self):
+        Action.objects.create(correspondence=self.item, action_text="A", action_date=self.received + timedelta(days=1), status="Not Addressed")
+        self.assertIsNone(self.item.turnaround_days)
+        Action.objects.create(correspondence=self.item, action_text="B", action_date=self.received + timedelta(days=4))
+        self.assertEqual(self.item.turnaround_days, 4)
+
+    def test_falls_back_to_creation_date_when_no_received_date(self):
+        item = Correspondence.objects.create(sender="A")
+        Action.objects.create(correspondence=item, action_text="A", action_date=date.today() + timedelta(days=2))
+        self.assertEqual(item.turnaround_days, 2)
+
+    def test_list_detail_and_export_show_turnaround(self):
+        Action.objects.create(correspondence=self.item, action_text="A", action_date=self.received + timedelta(days=6))
+        self.client.force_login(self.officer)
+        self.assertContains(self.client.get(reverse("correspondence_list")), "6 days")
+        self.assertContains(self.client.get(reverse("correspondence_detail", args=[self.item.pk])), "6 days")
+        admin = get_user_model().objects.create_superuser("tatadmin", password="pass12345!")
+        self.client.force_login(admin)
+        rows = list(csv.reader(StringIO(self.client.get(reverse("export_csv")).content.decode())))
+        self.assertEqual(rows[0][-1], "Turnaround (days)")
+        self.assertEqual(rows[1][-1], "6")

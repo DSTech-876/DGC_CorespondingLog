@@ -2,7 +2,7 @@ from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.models import User
 
-from .models import Correspondence, Attachment, Action, CollectionRecord, AuditLog, Notification, UserProfile, Branch, Position, ActionDirective
+from .models import Correspondence, Attachment, Action, CollectionRecord, AuditLog, Notification, UserProfile, Branch, Position, ActionDirective, ActionStatus
 from .roles import apply_role
 
 class AttachmentInline(admin.TabularInline):
@@ -52,6 +52,13 @@ class PositionAdmin(admin.ModelAdmin):
 @admin.register(ActionDirective)
 class ActionDirectiveAdmin(admin.ModelAdmin):
     list_display = ("name",)
+    search_fields = ("name",)
+
+
+@admin.register(ActionStatus)
+class ActionStatusAdmin(admin.ModelAdmin):
+    list_display = ("name", "sort_order")
+    list_editable = ("sort_order",)
     search_fields = ("name",)
 
 

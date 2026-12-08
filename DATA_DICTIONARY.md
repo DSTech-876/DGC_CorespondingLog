@@ -23,13 +23,14 @@ Additional application fields:
 - recipient_branch / recipient_position: branch and position of the "To (Delivery)" party, chosen from admin-managed `Branch`/`Position` lists (optional, added alongside `recipient`)
 - from_addressee / to_addressee: the From/To named on the letter/document itself (e.g. the official addressee), kept separate from `sender`/`recipient` which record who physically delivered/received it ("From (Delivery)" / "To (Delivery)" on the form)
 - current_status: computed, not stored — the status of the latest logged action, or "Not Addressed" when no action has been recorded yet; shown in place of the reference column on the register list
+- turnaround_days: computed, not stored — whole days from when the item entered the register (`date_received_sent`, falling back to the `created_at` date) until the date of the first action whose status is anything other than "Not Addressed". While still not addressed, the register shows the days outstanding so far instead. Shown on the register list, detail page and CSV export ("Turnaround (days)").
 
 Branch and Position are simple admin-managed lookup lists (name only) that populate the From/To branch and position dropdowns on the Correspondence form; administrators add or edit entries from the Django admin.
 
 Actions & directives (the `Action` model) record the directive text, its date and status — no From/To fields:
 - action_text: chosen from the admin-managed `ActionDirective` lookup list (a dropdown, like Branch/Position), falling back to showing legacy free-text values that aren't in the list so existing data stays selectable
 - comment: optional free-text notes attached to that specific action/directive entry
-- status: open / pending / completed / closed — completed actions are shown with a verified checkmark icon, closed actions with a plain close icon, pending actions with a clock icon. Existing actions can be edited (including status) by users with the `change_action` permission.
+- status: chosen from the admin-managed `ActionStatus` lookup list (name + sort order, managed in the Django admin like `ActionDirective`). Open / Pending / Completed / Closed are seeded by migration and administrators can add more; a value removed from the list stays selectable on actions already using it. Completed actions are shown with a verified checkmark icon, closed actions with a plain close icon, pending actions with a clock icon. Existing actions can be edited (including status) by users with the `change_action` permission.
 
 The supplied workbook repeats the `FROM` and `TO` headings. The import maps the first pair to `sender`/`recipient`, falling back to the later pair only when the first is blank; the repeated columns are kept in `original_row` as `FROM (2)` and `TO (2)` until their meaning is confirmed.
 

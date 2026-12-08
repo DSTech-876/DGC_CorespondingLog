@@ -50,6 +50,7 @@
         <div class="detail-item"><div class="detail-label">Copy to / thru</div><div class="detail-value">{{ item.copy_to_thru|default:"—" }}</div></div>
         <div class="detail-item"><div class="detail-label">Lab / reference / invoice</div><div class="detail-value">{{ item.external_reference|default:"—" }}</div></div>
         <div class="detail-item"><div class="detail-label">Received / collected by</div><div class="detail-value">{{ item.received_collected_by|default:"—" }}</div></div>
+        <div class="detail-item"><div class="detail-label">Turnaround time</div><div class="detail-value">{% include "registry/partials/turnaround.html" with x=item %}</div></div>
         <div class="detail-item"><div class="detail-label">Date collected</div><div class="detail-value">{{ item.date_received_collected|default:"—" }}</div></div>
       </div>
       <hr>
@@ -100,14 +101,16 @@
           <div class="d-flex align-items-center justify-content-between gap-2">
             <div class="muted small">{{ a.action_date }}</div>
             <span class="small">
-              {% if a.status == "completed" %}
+              {% if a.status == "Completed" %}
                 <i class="bi bi-patch-check-fill text-success" title="Completed — verified"></i> Completed
-              {% elif a.status == "closed" %}
+              {% elif a.status == "Closed" %}
                 <i class="bi bi-x-circle text-secondary" title="Closed"></i> Closed
-              {% elif a.status == "pending" %}
+              {% elif a.status == "Pending" %}
                 <i class="bi bi-clock-history text-info" title="Pending"></i> Pending
-              {% else %}
+              {% elif a.status == "Open" %}
                 <i class="bi bi-hourglass-split text-warning" title="Open"></i> Open
+              {% else %}
+                <i class="bi bi-tag text-primary" title="{{ a.status }}"></i> {{ a.status|default:"—" }}
               {% endif %}
             </span>
           </div>

@@ -1,0 +1,1 @@
+{% if x.turnaround_days is not None %}{{ x.turnaround_days }} day{{ x.turnaround_days|pluralize }}{% elif x.days_outstanding is not None %}<span class="muted" title="Not yet addressed">{{ x.days_outstanding }} day{{ x.days_outstanding|pluralize }} so far</span>{% else %}—{% endif %}

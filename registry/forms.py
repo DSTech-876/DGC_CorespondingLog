@@ -4,7 +4,7 @@ from django import forms
 from django.utils import timezone
 
 from .importer import SUPPORTED_SUFFIXES
-from .models import Correspondence, Attachment, Action, CollectionRecord, Branch, Position, ActionDirective
+from .models import Correspondence, Attachment, Action, CollectionRecord, Branch, Position, ActionDirective, ActionStatus
 
 
 class BootstrapFormMixin:
@@ -131,6 +131,7 @@ class ActionForm(BootstrapFormMixin, forms.ModelForm):
         fields = ["action_text", "comment", "action_date", "status"]
         widgets = {
             "action_text": forms.Select(),
+            "status": forms.Select(),
             "comment": forms.Textarea(attrs={"rows": 2, "placeholder": "Additional notes (optional)"}),
             "action_date": forms.DateInput(attrs={"type": "date"}),
         }
@@ -144,7 +145,15 @@ class ActionForm(BootstrapFormMixin, forms.ModelForm):
         if is_adding:
             for field_name in ("action_text", "action_date", "status"):
                 self.fields[field_name].required = False
-        self.fields["status"].choices = [("", "---------")] + list(Action.Status.choices)
+
+        # Status dropdown comes from the admin-managed ActionStatus list, keeping
+        # the current value selectable if it has since been removed from the list.
+        status_names = list(ActionStatus.objects.values_list("name", flat=True))
+        current_status = self.instance.status if self.instance.pk else ""
+        if current_status and current_status not in status_names:
+            status_names.append(current_status)
+        self.status_names = status_names
+        self.fields["status"].widget.choices = [("", "---------")] + [(name, name) for name in status_names]
 
         # Build the action_text dropdown from the admin-managed list, including
         # the current value if it exists and isn't (yet) in the managed list —
@@ -167,6 +176,12 @@ class ActionForm(BootstrapFormMixin, forms.ModelForm):
         # Note: Don't call super().clean_action_text() as the parent ChoiceField would validate
         # that the value is in choices. Instead, just return the submitted value as-is.
         return self.cleaned_data.get("action_text", "")
+
+    def clean_status(self):
+        status = self.cleaned_data.get("status", "")
+        if status and status not in self.status_names:
+            raise forms.ValidationError("Select a valid status from the list.")
+        return status
 
     def save(self, commit=True):
         instance = super().save(commit=False)

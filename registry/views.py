@@ -11,7 +11,7 @@ from django.db.models import Q, Count
 from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
-from .models import Correspondence, AuditLog, Attachment, Action, Notification, get_prefetch_latest_action, notify_users
+from .models import Correspondence, AuditLog, Attachment, Action, Notification, get_prefetch_first_action, get_prefetch_latest_action, notify_users
 from .importer import (
     PREVIEW_LIMIT, ImportError_, flag_duplicates, import_records, parse_rows,
     rows_from_path, rows_from_stream,
@@ -49,13 +49,13 @@ def correspondence_list(request):
         qs = qs.filter(direction=direction)
     if start: qs = qs.filter(date_received_sent__gte=start)
     if end: qs = qs.filter(date_received_sent__lte=end)
-    qs = qs.prefetch_related(get_prefetch_latest_action())
+    qs = qs.prefetch_related(get_prefetch_latest_action(), get_prefetch_first_action())
     page = Paginator(qs, 25).get_page(request.GET.get("page"))
     return render(request, "registry/list.html", {"page": page, "q": q, "direction": direction, "start": start, "end": end})
 
 @login_required
 def correspondence_detail(request, pk):
-    item = get_object_or_404(Correspondence.objects.prefetch_related(get_prefetch_latest_action()), pk=pk)
+    item = get_object_or_404(Correspondence.objects.prefetch_related(get_prefetch_latest_action(), get_prefetch_first_action()), pk=pk)
     return render(request, "registry/detail.html", {"item": item, "attachment_form": AttachmentForm(), "action_form": ActionForm(), "collection_form": CollectionRecordForm()})
 
 @login_required
@@ -164,7 +164,7 @@ def action_edit(request, pk):
     form = ActionForm(request.POST or None, instance=obj)
     if request.method == "POST" and form.is_valid():
         form.save()
-        AuditLog.objects.create(user=request.user, correspondence=obj.correspondence, event="Action updated", details=f"{obj.get_status_display()}: {obj.action_text[:250]}")
+        AuditLog.objects.create(user=request.user, correspondence=obj.correspondence, event="Action updated", details=f"{obj.status}: {obj.action_text[:250]}")
         notify_users(f"An action on {obj.correspondence.reference_id} was updated by {request.user.get_username()}.", correspondence=obj.correspondence, actor=request.user)
         messages.success(request, "Action updated.")
         return redirect("correspondence_detail", pk=obj.correspondence_id)
@@ -187,9 +187,9 @@ def export_csv(request):
     response = HttpResponse(content_type="text/csv")
     response["Content-Disposition"] = 'attachment; filename="correspondence-export.csv"'
     writer = csv.writer(response)
-    writer.writerow(["System ID", "Direction", "Origin", "Date Received/Sent", "Date of Document", "From (Delivery)", "To (Delivery)", "From", "To", "Copy To/Thru", "Description", "Lab/Ref/Voucher/Invoice", "Supervisor Directives", "Received/Collected By", "Date Received/Collected", "Further Comments", "Status"])
-    for x in Correspondence.objects.prefetch_related(get_prefetch_latest_action()):
-        writer.writerow([x.reference_id, x.get_direction_display(), x.get_origin_display(), x.date_received_sent, x.date_of_document, x.sender, x.recipient, x.from_addressee, x.to_addressee, x.copy_to_thru, x.description, x.external_reference, x.supervisor_directives, x.received_collected_by, x.date_received_collected, x.further_comments, x.current_status])
+    writer.writerow(["System ID", "Direction", "Origin", "Date Received/Sent", "Date of Document", "From (Delivery)", "To (Delivery)", "From", "To", "Copy To/Thru", "Description", "Lab/Ref/Voucher/Invoice", "Supervisor Directives", "Received/Collected By", "Date Received/Collected", "Further Comments", "Status", "Turnaround (days)"])
+    for x in Correspondence.objects.prefetch_related(get_prefetch_latest_action(), get_prefetch_first_action()):
+        writer.writerow([x.reference_id, x.get_direction_display(), x.get_origin_display(), x.date_received_sent, x.date_of_document, x.sender, x.recipient, x.from_addressee, x.to_addressee, x.copy_to_thru, x.description, x.external_reference, x.supervisor_directives, x.received_collected_by, x.date_received_collected, x.further_comments, x.current_status, x.turnaround_days if x.turnaround_days is not None else ""])
     return response
 
 @login_required
