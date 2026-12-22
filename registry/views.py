@@ -1,5 +1,6 @@
 import csv
 import time
+from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 from django.conf import settings
@@ -7,8 +8,8 @@ from django.http import FileResponse, Http404
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.paginator import Paginator
-from django.db.models import Q, Count, F, OuterRef, Subquery, Value, DateField, DurationField, ExpressionWrapper
-from django.db.models.functions import Coalesce
+from django.db.models import Case, Q, Count, F, OuterRef, Subquery, Value, When, DateField, DurationField, ExpressionWrapper
+from django.db.models.functions import Coalesce, NullIf, TruncDate
 from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
@@ -73,9 +74,18 @@ def correspondence_list(request):
     )
     qs = qs.annotate(
         sort_action_text=Subquery(latest_action.values("action_text")[:1]),
-        sort_status=Coalesce(Subquery(latest_action.values("status")[:1]), Value(Correspondence.NOT_ADDRESSED)),
+        sort_status=Coalesce(
+            NullIf(Subquery(latest_action.values("status")[:1]), Value("")),
+            Value(Correspondence.NOT_ADDRESSED),
+        ),
         first_addressed_date=Subquery(first_addressing_action.values("action_date")[:1], output_field=DateField()),
-        sort_turnaround=ExpressionWrapper(F("first_addressed_date") - F("date_received_sent"), output_field=DurationField()),
+        registered_on_date=Coalesce(F("date_received_sent"), TruncDate("created_at"), output_field=DateField()),
+        sort_turnaround=Case(
+            When(first_addressed_date__isnull=True, then=Value(None, output_field=DurationField())),
+            When(first_addressed_date__lt=F("registered_on_date"), then=Value(timedelta(0))),
+            default=ExpressionWrapper(F("first_addressed_date") - F("registered_on_date"), output_field=DurationField()),
+            output_field=DurationField(),
+        ),
     )
 
     order_field = LIST_SORT_FIELDS.get(sort)
