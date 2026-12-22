@@ -7,10 +7,11 @@ from django.http import FileResponse, Http404
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.paginator import Paginator
-from django.db.models import Q, Count
+from django.db.models import Q, Count, F, OuterRef, Subquery, Value, DateField, DurationField, ExpressionWrapper
+from django.db.models.functions import Coalesce
 from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
-from django.utils.http import url_has_allowed_host_and_scheme
+from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from .models import Correspondence, AuditLog, Attachment, Action, Notification, get_prefetch_first_action, get_prefetch_latest_action, notify_users
 from .importer import (
     PREVIEW_LIMIT, ImportError_, flag_duplicates, import_records, parse_rows,
@@ -30,13 +31,29 @@ def dashboard(request):
     }
     return render(request, "registry/dashboard.html", context)
 
+LIST_SORT_FIELDS = {
+    "reference_id": "reference_id",
+    "date_received_sent": "date_received_sent",
+    "from_addressee": "from_addressee",
+    "to_addressee": "to_addressee",
+    "sender": "sender",
+    "recipient": "recipient",
+    "description": "description",
+    "latest_action_text": "sort_action_text",
+    "current_status": "sort_status",
+    "turnaround": "sort_turnaround",
+}
+
 @login_required
 def correspondence_list(request):
     qs = Correspondence.objects.all()
     q = request.GET.get("q", "").strip()
-    direction = request.GET.get("direction", "")
     start = request.GET.get("start", "")
     end = request.GET.get("end", "")
+    sort = request.GET.get("sort", "")
+    sort_dir = request.GET.get("sort_dir", "asc")
+    if sort_dir not in ("asc", "desc"):
+        sort_dir = "asc"
     if q:
         qs = qs.filter(
             Q(reference_id__icontains=q) | Q(sender__icontains=q) |
@@ -45,13 +62,42 @@ def correspondence_list(request):
             Q(description__icontains=q) | Q(external_reference__icontains=q) |
             Q(supervisor_directives__icontains=q) | Q(received_collected_by__icontains=q)
         )
-    if direction in ["IN", "OUT", "OTHER"]:
-        qs = qs.filter(direction=direction)
     if start: qs = qs.filter(date_received_sent__gte=start)
     if end: qs = qs.filter(date_received_sent__lte=end)
+
+    latest_action = Action.objects.filter(correspondence=OuterRef("pk")).order_by("-action_date", "-id")
+    first_addressing_action = (
+        Action.objects.filter(correspondence=OuterRef("pk"))
+        .exclude(status="").exclude(status__iexact=Correspondence.NOT_ADDRESSED)
+        .order_by("action_date", "id")
+    )
+    qs = qs.annotate(
+        sort_action_text=Subquery(latest_action.values("action_text")[:1]),
+        sort_status=Coalesce(Subquery(latest_action.values("status")[:1]), Value(Correspondence.NOT_ADDRESSED)),
+        first_addressed_date=Subquery(first_addressing_action.values("action_date")[:1], output_field=DateField()),
+        sort_turnaround=ExpressionWrapper(F("first_addressed_date") - F("date_received_sent"), output_field=DurationField()),
+    )
+
+    order_field = LIST_SORT_FIELDS.get(sort)
+    if order_field:
+        qs = qs.order_by(order_field if sort_dir == "asc" else f"-{order_field}", "-date_received_sent", "-id")
+
     qs = qs.prefetch_related(get_prefetch_latest_action(), get_prefetch_first_action())
     page = Paginator(qs, 25).get_page(request.GET.get("page"))
-    return render(request, "registry/list.html", {"page": page, "q": q, "direction": direction, "start": start, "end": end})
+
+    base_params = {"q": q, "start": start, "end": end}
+    sort_links = {}
+    for key in LIST_SORT_FIELDS:
+        next_dir = "desc" if sort == key and sort_dir == "asc" else "asc"
+        params = {**base_params, "sort": key, "sort_dir": next_dir}
+        sort_links[key] = "?" + urlencode({k: v for k, v in params.items() if v})
+    pager_qs = urlencode({k: v for k, v in {**base_params, "sort": sort, "sort_dir": sort_dir}.items() if v})
+
+    return render(request, "registry/list.html", {
+        "page": page, "q": q, "start": start, "end": end,
+        "sort": sort, "sort_dir": sort_dir,
+        "sort_links": sort_links, "pager_qs": pager_qs,
+    })
 
 @login_required
 def correspondence_detail(request, pk):
