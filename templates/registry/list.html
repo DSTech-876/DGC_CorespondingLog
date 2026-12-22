@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load registry_extras %}
 
 {% block title %}Correspondence register{% endblock %}
 
@@ -90,11 +91,11 @@
             <td>{{ x.to_addressee|truncatechars:35|default:"—" }}</td>
             <td>
               {{ x.sender|truncatechars:35|default:"—" }}
-              {% if x.sender_branch %}<div class="muted small">{{ x.sender_branch }}</div>{% endif %}
+              {% if x.sender_branch %}<div><span class="pill pill-branch {{ x.sender_branch|branch_color }}">{{ x.sender_branch }}</span></div>{% endif %}
             </td>
             <td>
               {{ x.recipient|truncatechars:35|default:"—" }}
-              {% if x.recipient_branch %}<div class="muted small">{{ x.recipient_branch }}</div>{% endif %}
+              {% if x.recipient_branch %}<div><span class="pill pill-branch {{ x.recipient_branch|branch_color }}">{{ x.recipient_branch }}</span></div>{% endif %}
             </td>
             <td class="muted">{{ x.description|truncatechars:65|default:"—" }}</td>
             <td class="muted">{{ x.latest_action_text|truncatechars:65|default:"—" }}</td>
