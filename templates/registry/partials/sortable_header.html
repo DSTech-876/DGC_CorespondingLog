@@ -2,8 +2,9 @@
 <a class="text-decoration-none text-reset d-inline-flex align-items-center gap-1" href="{{ sort_links|get_item:field }}">
   {{ label|safe }}
   {% if sort == field %}
-    <i class="bi {% if sort_dir == 'asc' %}bi-sort-up{% else %}bi-sort-down{% endif %}"></i>
+    <i class="bi {% if sort_dir == 'asc' %}bi-sort-up{% else %}bi-sort-down{% endif %}" aria-hidden="true"></i>
+    <span class="visually-hidden">(sorted {% if sort_dir == 'asc' %}ascending{% else %}descending{% endif %})</span>
   {% else %}
-    <i class="bi bi-arrow-down-up muted small"></i>
+    <i class="bi bi-arrow-down-up muted small" aria-hidden="true"></i>
   {% endif %}
 </a>

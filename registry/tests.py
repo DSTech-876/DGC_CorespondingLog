@@ -1405,3 +1405,49 @@ class TurnaroundTimeTests(TestCase):
         rows = list(csv.reader(StringIO(self.client.get(reverse("export_csv")).content.decode())))
         self.assertEqual(rows[0][-1], "Turnaround (days)")
         self.assertEqual(rows[1][-1], "6")
+
+
+class CorrespondenceListSortTests(TestCase):
+    """Sorting the register must agree with the values rendered in the table."""
+
+    def setUp(self):
+        self.officer = get_user_model().objects.create_user("officer10", password="pass12345!")
+        apply_role(self.officer, UserProfile.Role.OFFICER)
+        self.client.force_login(self.officer)
+
+    def _sorted_ids(self, sort, sort_dir="asc"):
+        response = self.client.get(reverse("correspondence_list"), {"sort": sort, "sort_dir": sort_dir})
+        return [item.pk for item in response.context["page"].object_list]
+
+    def test_status_sort_groups_blank_and_missing_actions_together(self):
+        received = date(2026, 2, 1)
+        no_action = Correspondence.objects.create(sender="A", recipient="B", date_received_sent=received)
+        blank_status = Correspondence.objects.create(sender="C", recipient="D", date_received_sent=received)
+        Action.objects.create(correspondence=blank_status, action_text="Logged", status="")
+        addressed = Correspondence.objects.create(sender="E", recipient="F", date_received_sent=received)
+        Action.objects.create(correspondence=addressed, action_text="Logged", status="Completed")
+
+        ids = self._sorted_ids("current_status")
+        not_addressed_ids = {no_action.pk, blank_status.pk}
+        # "Completed" sorts before "Not Addressed" alphabetically; the point is that
+        # a blank action status and a missing action both land in the same group.
+        self.assertEqual(ids[0], addressed.pk)
+        self.assertEqual(set(ids[1:]), not_addressed_ids)
+
+    def test_turnaround_sort_matches_displayed_turnaround_days(self):
+        received = date(2026, 3, 1)
+        slow = Correspondence.objects.create(sender="A", recipient="B", date_received_sent=received)
+        Action.objects.create(correspondence=slow, action_text="A", action_date=received + timedelta(days=9))
+        fast = Correspondence.objects.create(sender="C", recipient="D", date_received_sent=received)
+        Action.objects.create(correspondence=fast, action_text="A", action_date=received + timedelta(days=2))
+        not_addressed = Correspondence.objects.create(sender="E", recipient="F", date_received_sent=received)
+        # An action recorded before the item was registered must clamp to zero, not go negative.
+        backdated = Correspondence.objects.create(sender="G", recipient="H", date_received_sent=received)
+        Action.objects.create(correspondence=backdated, action_text="A", action_date=received - timedelta(days=5))
+
+        ids = self._sorted_ids("turnaround")
+        # NULL turnaround (not addressed) sorts first in ascending order.
+        self.assertEqual(ids[0], not_addressed.pk)
+        remaining_order = [pk for pk in ids if pk != not_addressed.pk]
+        self.assertEqual(remaining_order, [backdated.pk, fast.pk, slow.pk])
+        self.assertEqual(backdated.turnaround_days, 0)
