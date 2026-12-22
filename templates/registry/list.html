@@ -25,15 +25,6 @@
       <input class="form-control" id="filter-q" name="q" value="{{ q }}"
              placeholder="ID, from/to, description or reference">
     </div>
-    <div class="col-lg-3">
-      <label class="form-label" for="filter-direction">Direction</label>
-      <select class="form-select" id="filter-direction" name="direction">
-        <option value="">All directions</option>
-        <option value="IN" {% if direction == 'IN' %}selected{% endif %}>Incoming</option>
-        <option value="OUT" {% if direction == 'OUT' %}selected{% endif %}>Outgoing</option>
-        <option value="OTHER" {% if direction == 'OTHER' %}selected{% endif %}>Other / not specified</option>
-      </select>
-    </div>
     <div class="col-lg-2">
       <label class="form-label" for="filter-start">From date</label>
       <input class="form-control" type="date" id="filter-start" name="start" value="{{ start }}">
@@ -47,7 +38,7 @@
       <button class="btn btn-primary"><i class="bi bi-search me-1"></i> Search</button>
     </div>
   </div>
-  {% if q or direction or start or end %}
+  {% if q or start or end %}
     <div class="mt-2">
       <a class="small text-decoration-none" href="{% url 'correspondence_list' %}"><i class="bi bi-x-circle"></i> Clear filters</a>
     </div>
@@ -55,41 +46,56 @@
 </form>
 
 <div class="card p-3">
-  <div class="card-title-row mb-2">
+  <div class="card-title-row mb-2 d-flex justify-content-between align-items-center">
     <span class="muted small">{{ page.paginator.count }} record{{ page.paginator.count|pluralize }} found</span>
+    <nav class="d-flex align-items-center gap-2">
+      <span class="muted small">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+      <div class="d-flex gap-1">
+        {% if page.has_previous %}
+          <a class="btn btn-sm btn-outline-secondary" href="?{{ pager_qs }}&page={{ page.previous_page_number }}">
+            <i class="bi bi-chevron-left"></i> Previous
+          </a>
+        {% endif %}
+        {% if page.has_next %}
+          <a class="btn btn-sm btn-outline-secondary" href="?{{ pager_qs }}&page={{ page.next_page_number }}">
+            Next <i class="bi bi-chevron-right"></i>
+          </a>
+        {% endif %}
+      </div>
+    </nav>
   </div>
 
   <div class="table-responsive table-wrap">
     <table class="table table-hover align-middle">
       <thead>
         <tr>
-          <th>System ID</th>
-          <th>Direction</th>
-          <th>Date received/sent</th>
-          <th>From</th>
-          <th>To</th>
-          <th>From (Delivery)</th>
-          <th>To (Delivery)</th>
-          <th>Description</th>
-          <th>Actions &amp; directives</th>
-          <th>Status</th>
-          <th title="Days from date received/registered until first addressed">Turnaround</th>
+          <th>{% include "registry/partials/sortable_header.html" with field="reference_id" label="System ID" %}</th>
+          <th>{% include "registry/partials/sortable_header.html" with field="date_received_sent" label="Date received/sent" %}</th>
+          <th>{% include "registry/partials/sortable_header.html" with field="from_addressee" label="From" %}</th>
+          <th>{% include "registry/partials/sortable_header.html" with field="to_addressee" label="To" %}</th>
+          <th>{% include "registry/partials/sortable_header.html" with field="sender" label="From (Delivery)" %}</th>
+          <th>{% include "registry/partials/sortable_header.html" with field="recipient" label="To (Delivery)" %}</th>
+          <th>{% include "registry/partials/sortable_header.html" with field="description" label="Description" %}</th>
+          <th>{% include "registry/partials/sortable_header.html" with field="latest_action_text" label="Actions &amp; directives" %}</th>
+          <th>{% include "registry/partials/sortable_header.html" with field="current_status" label="Status" %}</th>
+          <th title="Days from date received/registered until first addressed">{% include "registry/partials/sortable_header.html" with field="turnaround" label="Turnaround" %}</th>
         </tr>
       </thead>
       <tbody>
         {% for x in page %}
           <tr>
             <td><a class="fw-semibold text-decoration-none" href="{% url 'correspondence_detail' x.pk %}">{{ x.reference_id }}</a></td>
-            <td>
-              <span class="pill {% if x.direction == 'IN' %}pill-in{% elif x.direction == 'OUT' %}pill-out{% else %}pill-other{% endif %}">
-                {{ x.get_direction_display }}
-              </span>
-            </td>
             <td>{{ x.date_received_sent|default:"—" }}</td>
             <td>{{ x.from_addressee|truncatechars:35|default:"—" }}</td>
             <td>{{ x.to_addressee|truncatechars:35|default:"—" }}</td>
-            <td>{{ x.sender|truncatechars:35|default:"—" }}</td>
-            <td>{{ x.recipient|truncatechars:35|default:"—" }}</td>
+            <td>
+              {{ x.sender|truncatechars:35|default:"—" }}
+              {% if x.sender_branch %}<div class="muted small">{{ x.sender_branch }}</div>{% endif %}
+            </td>
+            <td>
+              {{ x.recipient|truncatechars:35|default:"—" }}
+              {% if x.recipient_branch %}<div class="muted small">{{ x.recipient_branch }}</div>{% endif %}
+            </td>
             <td class="muted">{{ x.description|truncatechars:65|default:"—" }}</td>
             <td class="muted">{{ x.latest_action_text|truncatechars:65|default:"—" }}</td>
             <td>
@@ -101,7 +107,7 @@
           </tr>
         {% empty %}
           <tr>
-            <td colspan="11">
+            <td colspan="10">
               <div class="empty-state"><i class="bi bi-search"></i> No matching records.</div>
             </td>
           </tr>
@@ -114,12 +120,12 @@
     <span class="muted small">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
     <div class="d-flex gap-1">
       {% if page.has_previous %}
-        <a class="btn btn-sm btn-outline-secondary" href="?q={{ q|urlencode }}&direction={{ direction }}&start={{ start }}&end={{ end }}&page={{ page.previous_page_number }}">
+        <a class="btn btn-sm btn-outline-secondary" href="?{{ pager_qs }}&page={{ page.previous_page_number }}">
           <i class="bi bi-chevron-left"></i> Previous
         </a>
       {% endif %}
       {% if page.has_next %}
-        <a class="btn btn-sm btn-outline-secondary" href="?q={{ q|urlencode }}&direction={{ direction }}&start={{ start }}&end={{ end }}&page={{ page.next_page_number }}">
+        <a class="btn btn-sm btn-outline-secondary" href="?{{ pager_qs }}&page={{ page.next_page_number }}">
           Next <i class="bi bi-chevron-right"></i>
         </a>
       {% endif %}

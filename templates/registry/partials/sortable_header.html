@@ -1,0 +1,9 @@
+{% load registry_extras %}
+<a class="text-decoration-none text-reset d-inline-flex align-items-center gap-1" href="{{ sort_links|get_item:field }}">
+  {{ label|safe }}
+  {% if sort == field %}
+    <i class="bi {% if sort_dir == 'asc' %}bi-sort-up{% else %}bi-sort-down{% endif %}"></i>
+  {% else %}
+    <i class="bi bi-arrow-down-up muted small"></i>
+  {% endif %}
+</a>
