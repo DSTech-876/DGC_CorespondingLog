@@ -807,6 +807,51 @@ class BranchPositionDropdownTests(TestCase):
         self.assertEqual(item.recipient, "Old Recipient - Updated")
 
 
+class BranchSearchAndColorTests(TestCase):
+    """Branch filtering in the list view and unique per-branch color assignment."""
+
+    def setUp(self):
+        self.officer = get_user_model().objects.create_user("officer_branch", password="pass12345!")
+        apply_role(self.officer, UserProfile.Role.OFFICER)
+        self.match = Correspondence.objects.create(
+            direction=Correspondence.Direction.OTHER, sender="A", sender_branch="Chemistry", recipient="B",
+        )
+        self.other = Correspondence.objects.create(
+            direction=Correspondence.Direction.OTHER, sender="C", sender_branch="Physics", recipient="D",
+        )
+
+    def test_list_view_filters_by_branch(self):
+        self.client.force_login(self.officer)
+        response = self.client.get(reverse("correspondence_list"), {"branch": "Chemistry"})
+        results = list(response.context["page"].object_list)
+        self.assertIn(self.match, results)
+        self.assertNotIn(self.other, results)
+
+    def test_list_view_branch_filter_is_case_insensitive(self):
+        self.client.force_login(self.officer)
+        response = self.client.get(reverse("correspondence_list"), {"branch": "chemistry"})
+        results = list(response.context["page"].object_list)
+        self.assertIn(self.match, results)
+        self.assertNotIn(self.other, results)
+
+    def test_branch_choices_include_legacy_values(self):
+        self.client.force_login(self.officer)
+        response = self.client.get(reverse("correspondence_list"))
+        self.assertIn("Chemistry", response.context["branch_choices"])
+        self.assertIn("Physics", response.context["branch_choices"])
+
+    def test_every_branch_gets_a_distinct_color(self):
+        from registry.models import get_branch_color_map
+        for i in range(20):
+            Correspondence.objects.create(
+                direction=Correspondence.Direction.OTHER, sender="X", sender_branch=f"Branch {i}", recipient="Y",
+            )
+        colors = get_branch_color_map()
+        # 22 distinct branches (Chemistry, Physics, Branch 0..19) must map to 22 distinct hues.
+        self.assertEqual(len(colors), len(set(colors.values())))
+        self.assertGreaterEqual(len(colors), 22)
+
+
 class ActionDirectiveDropdownTests(TestCase):
     """Admin-managed ActionDirective list populates the action_text dropdown, with a free-text comment."""
 
