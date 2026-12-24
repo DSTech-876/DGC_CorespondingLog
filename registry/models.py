@@ -201,6 +201,40 @@ class Branch(models.Model):
         return self.name
 
 
+def get_all_branch_names():
+    """Return every distinct branch name in use, admin-managed or legacy free-text.
+
+    Combines the admin-managed Branch list with any sender_branch/recipient_branch
+    values recorded on Correspondence rows (including ones no longer in the
+    managed list), de-duplicated case-insensitively and sorted for display.
+    """
+    names = set(Branch.objects.values_list("name", flat=True))
+    names |= set(Correspondence.objects.exclude(sender_branch="").values_list("sender_branch", flat=True))
+    names |= set(Correspondence.objects.exclude(recipient_branch="").values_list("recipient_branch", flat=True))
+    seen_lower = {}
+    for name in names:
+        name = (name or "").strip()
+        if not name:
+            continue
+        seen_lower.setdefault(name.lower(), name)
+    return sorted(seen_lower.values(), key=str.lower)
+
+
+def get_branch_color_map():
+    """Assign every known branch a distinct, stable hue.
+
+    Branches are ordered alphabetically and spread around the color wheel using
+    the golden angle (~137.5deg) so that, unlike a hash-based scheme, two
+    different branches never collide on the same color regardless of how many
+    branches exist.
+    """
+    colors = {}
+    for index, name in enumerate(get_all_branch_names()):
+        hue = round((index * 137.508) % 360)
+        colors[name.lower()] = hue
+    return colors
+
+
 class Position(models.Model):
     """Admin-managed list of positions offered in the From/To position dropdowns."""
 

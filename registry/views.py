@@ -13,7 +13,11 @@ from django.db.models.functions import Coalesce, NullIf, TruncDate
 from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
-from .models import Correspondence, AuditLog, Attachment, Action, Notification, get_prefetch_first_action, get_prefetch_latest_action, notify_users
+from .models import (
+    Correspondence, AuditLog, Attachment, Action, Notification,
+    get_all_branch_names, get_branch_color_map,
+    get_prefetch_first_action, get_prefetch_latest_action, notify_users,
+)
 from .importer import (
     PREVIEW_LIMIT, ImportError_, flag_duplicates, import_records, parse_rows,
     rows_from_path, rows_from_stream,
@@ -51,6 +55,7 @@ def correspondence_list(request):
     q = request.GET.get("q", "").strip()
     start = request.GET.get("start", "")
     end = request.GET.get("end", "")
+    branch = request.GET.get("branch", "").strip()
     sort = request.GET.get("sort", "")
     sort_dir = request.GET.get("sort_dir", "asc")
     if sort_dir not in ("asc", "desc"):
@@ -65,6 +70,8 @@ def correspondence_list(request):
         )
     if start: qs = qs.filter(date_received_sent__gte=start)
     if end: qs = qs.filter(date_received_sent__lte=end)
+    if branch:
+        qs = qs.filter(Q(sender_branch__iexact=branch) | Q(recipient_branch__iexact=branch))
 
     latest_action = Action.objects.filter(correspondence=OuterRef("pk")).order_by("-action_date", "-id")
     first_addressing_action = (
@@ -95,7 +102,7 @@ def correspondence_list(request):
     qs = qs.prefetch_related(get_prefetch_latest_action(), get_prefetch_first_action())
     page = Paginator(qs, 25).get_page(request.GET.get("page"))
 
-    base_params = {"q": q, "start": start, "end": end}
+    base_params = {"q": q, "start": start, "end": end, "branch": branch}
     sort_links = {}
     for key in LIST_SORT_FIELDS:
         next_dir = "desc" if sort == key and sort_dir == "asc" else "asc"
@@ -104,7 +111,8 @@ def correspondence_list(request):
     pager_qs = urlencode({k: v for k, v in {**base_params, "sort": sort, "sort_dir": sort_dir}.items() if v})
 
     return render(request, "registry/list.html", {
-        "page": page, "q": q, "start": start, "end": end,
+        "page": page, "q": q, "start": start, "end": end, "branch": branch,
+        "branch_choices": get_all_branch_names(), "branch_colors": get_branch_color_map(),
         "sort": sort, "sort_dir": sort_dir,
         "sort_links": sort_links, "pager_qs": pager_qs,
     })
@@ -112,7 +120,10 @@ def correspondence_list(request):
 @login_required
 def correspondence_detail(request, pk):
     item = get_object_or_404(Correspondence.objects.prefetch_related(get_prefetch_latest_action(), get_prefetch_first_action()), pk=pk)
-    return render(request, "registry/detail.html", {"item": item, "attachment_form": AttachmentForm(), "action_form": ActionForm(), "collection_form": CollectionRecordForm()})
+    return render(request, "registry/detail.html", {
+        "item": item, "attachment_form": AttachmentForm(), "action_form": ActionForm(),
+        "collection_form": CollectionRecordForm(), "branch_colors": get_branch_color_map(),
+    })
 
 @login_required
 @permission_required("registry.add_correspondence", raise_exception=True)

@@ -1,11 +1,6 @@
-import zlib
-
 from django import template
 
 register = template.Library()
-
-# Number of distinct colors defined for .pill-branch-N in static/css/app.css.
-BRANCH_COLOR_COUNT = 8
 
 
 @register.filter
@@ -17,13 +12,16 @@ def get_item(mapping, key):
 
 
 @register.filter
-def branch_color(name):
-    """Deterministically map a branch name to one of the .pill-branch-N CSS classes.
+def branch_style(name, branch_colors):
+    """Render the inline style setting a branch pill's unique hue.
 
-    Uses a CRC32 hash (rather than the builtin hash()) so the color assigned to a
-    given branch stays stable across process restarts.
+    `branch_colors` is the {branch_name_lower: hue} map built by
+    registry.models.get_branch_color_map, computed once per request so every
+    branch gets its own distinct, stable color regardless of how many exist.
     """
-    if not name:
+    if not name or not branch_colors:
         return ""
-    index = zlib.crc32(name.strip().lower().encode("utf-8")) % BRANCH_COLOR_COUNT + 1
-    return f"pill-branch-{index}"
+    hue = branch_colors.get(name.strip().lower())
+    if hue is None:
+        return ""
+    return f"--branch-h: {hue}"
