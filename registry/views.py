@@ -127,11 +127,22 @@ def correspondence_list(request):
     )
 
     order_field = LIST_SORT_FIELDS.get(sort)
-    if order_field:
+    if order_field and sort != "turnaround":
         qs = qs.order_by(order_field if sort_dir == "asc" else f"-{order_field}", "-date_received_sent", "-id")
 
     qs = qs.prefetch_related(get_prefetch_latest_action(), get_prefetch_first_action())
-    page = Paginator(qs, 25).get_page(request.GET.get("page"))
+    if sort == "turnaround":
+        items = list(qs)
+        addressed = [item for item in items if item.turnaround_days is not None]
+        not_addressed = [item for item in items if item.turnaround_days is None]
+        addressed.sort(
+            key=lambda item: item.turnaround_days,
+            reverse=(sort_dir == "desc"),
+        )
+        ordered_items = addressed + not_addressed if sort_dir == "desc" else not_addressed + addressed
+        page = Paginator(ordered_items, 25).get_page(request.GET.get("page"))
+    else:
+        page = Paginator(qs, 25).get_page(request.GET.get("page"))
 
     base_params = {"q": q, "start": start, "end": end, "branch": branch}
     sort_links = {}

@@ -16,7 +16,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from registry.importer import import_records, parse_rows, rows_from_stream
-from registry.models import Action, ActionDirective, ActionStatus, AuditLog, Branch, CollectionRecord, Correspondence, NonWorkingDay, Notification, Position, UserProfile
+from registry.models import Action, ActionDirective, ActionStatus, AuditLog, Branch, CollectionRecord, Correspondence, NonWorkingDay, Notification, Position, UserProfile, calculate_elapsed_working_days
 from registry.roles import apply_role
 
 
@@ -1423,7 +1423,7 @@ class TurnaroundTimeTests(TestCase):
 
     def test_not_addressed_item_has_no_turnaround_but_counts_days_outstanding(self):
         self.assertIsNone(self.item.turnaround_days)
-        self.assertEqual(self.item.days_outstanding, (date.today() - self.received).days)
+        self.assertEqual(self.item.days_outstanding, calculate_elapsed_working_days(self.received, date.today()))
 
     def test_outstanding_days_exclude_non_working_dates(self):
         NonWorkingDay.objects.create(date=self.received + timedelta(days=2))
@@ -1441,6 +1441,24 @@ class TurnaroundTimeTests(TestCase):
         Action.objects.create(correspondence=self.item, action_text="A", action_date=self.received + timedelta(days=3))
         self.assertEqual(self.item.turnaround_days, 2)
 
+    def test_weekends_are_always_excluded_from_turnaround(self):
+        friday = date(2026, 1, 9)
+        item = Correspondence.objects.create(sender="A", recipient="B", date_received_sent=friday)
+        Action.objects.create(correspondence=item, action_text="A", action_date=date(2026, 1, 12))
+        self.assertEqual(item.turnaround_days, 1)
+
+        monday = date(2026, 1, 12)
+        item = Correspondence.objects.create(sender="C", recipient="D", date_received_sent=monday)
+        Action.objects.create(correspondence=item, action_text="A", action_date=date(2026, 1, 18))
+        self.assertEqual(item.turnaround_days, 4)
+
+    def test_weekend_and_holiday_are_not_double_counted(self):
+        friday = date(2026, 1, 9)
+        NonWorkingDay.objects.create(date=date(2026, 1, 10))
+        item = Correspondence.objects.create(sender="A", recipient="B", date_received_sent=friday)
+        Action.objects.create(correspondence=item, action_text="A", action_date=date(2026, 1, 12))
+        self.assertEqual(item.turnaround_days, 1)
+
     def test_actions_marked_not_addressed_do_not_count(self):
         Action.objects.create(correspondence=self.item, action_text="A", action_date=self.received + timedelta(days=1), status="Not Addressed")
         self.assertIsNone(self.item.turnaround_days)
@@ -1449,20 +1467,24 @@ class TurnaroundTimeTests(TestCase):
 
     def test_falls_back_to_creation_date_when_no_received_date(self):
         item = Correspondence.objects.create(sender="A")
-        Action.objects.create(correspondence=item, action_text="A", action_date=date.today() + timedelta(days=2))
-        self.assertEqual(item.turnaround_days, 2)
+        action_date = date.today() + timedelta(days=2)
+        Action.objects.create(correspondence=item, action_text="A", action_date=action_date)
+        self.assertEqual(
+            item.turnaround_days,
+            calculate_elapsed_working_days(item.registered_on, action_date),
+        )
 
     def test_list_detail_and_export_show_turnaround(self):
         NonWorkingDay.objects.create(date=self.received + timedelta(days=2), name="Public holiday")
         Action.objects.create(correspondence=self.item, action_text="A", action_date=self.received + timedelta(days=6))
         self.client.force_login(self.officer)
-        self.assertContains(self.client.get(reverse("correspondence_list")), "5 days")
-        self.assertContains(self.client.get(reverse("correspondence_detail", args=[self.item.pk])), "5 days")
+        self.assertContains(self.client.get(reverse("correspondence_list")), "3 days")
+        self.assertContains(self.client.get(reverse("correspondence_detail", args=[self.item.pk])), "3 days")
         admin = get_user_model().objects.create_superuser("tatadmin", password="pass12345!")
         self.client.force_login(admin)
         rows = list(csv.reader(StringIO(self.client.get(reverse("export_csv")).content.decode())))
         self.assertEqual(rows[0][-1], "Turnaround (days)")
-        self.assertEqual(rows[1][-1], "5")
+        self.assertEqual(rows[1][-1], "3")
 
 
 class CorrespondenceListSortTests(TestCase):
@@ -1529,7 +1551,7 @@ class CorrespondenceListSortTests(TestCase):
         ids = self._sorted_ids("turnaround")
         self.assertEqual(ids, [longer_calendar_span.pk, shorter_calendar_span.pk])
         self.assertEqual(longer_calendar_span.turnaround_days, 1)
-        self.assertEqual(shorter_calendar_span.turnaround_days, 3)
+        self.assertEqual(shorter_calendar_span.turnaround_days, 2)
 
 
 class NonWorkingDayAdminTests(TestCase):
