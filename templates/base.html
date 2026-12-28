@@ -65,6 +65,9 @@
         <a class="sidebar-link {% if 'user' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'user_list' %}">
           <i class="bi bi-people"></i> User management
         </a>
+        <a class="sidebar-link" href="{% url 'admin:registry_nonworkingday_changelist' %}">
+          <i class="bi bi-calendar3"></i> Non-working days
+        </a>
         <a class="sidebar-link" href="{% url 'admin:index' %}">
           <i class="bi bi-sliders"></i> Django admin
         </a>

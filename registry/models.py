@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.db import models
-from django.db.models import OuterRef, Subquery, Prefetch
+from django.db.models import Count, IntegerField, OuterRef, Subquery, Prefetch
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.utils import timezone
@@ -145,19 +145,29 @@ class Correspondence(models.Model):
     @property
     def turnaround_days(self):
         """Days from registration until the status first changed from
-        "Not Addressed" to any other status; None while still not addressed."""
+        "Not Addressed" to any other status, excluding configured non-working
+        days; None while still not addressed."""
         action = self.first_addressed_action
         start = self.registered_on
         if action is None or start is None:
             return None
-        return max((action.action_date - start).days, 0)
+        elapsed = max((action.action_date - start).days, 0)
+        non_working_days = getattr(self, "non_working_day_count", None)
+        if non_working_days is None:
+            non_working_days = count_non_working_days(start, action.action_date)
+        return max(elapsed - non_working_days, 0)
 
     @property
     def days_outstanding(self):
-        """Days an item has been waiting while still "Not Addressed"."""
-        if self.first_addressed_action is not None or self.registered_on is None:
+        """Non-working-day-adjusted days waiting while still "Not Addressed"."""
+        start = self.registered_on
+        if self.first_addressed_action is not None or start is None:
             return None
-        return max((timezone.localdate() - self.registered_on).days, 0)
+        end = timezone.localdate()
+        non_working_days = getattr(self, "non_working_day_count", None)
+        if non_working_days is None:
+            non_working_days = count_non_working_days(start, end)
+        return max((end - start).days - non_working_days, 0)
 
     @property
     def latest_action_text(self):
@@ -199,6 +209,43 @@ class Branch(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class NonWorkingDay(models.Model):
+    """A date excluded from correspondence turnaround calculations."""
+
+    date = models.DateField(unique=True)
+    name = models.CharField(max_length=100, blank=True, help_text="Optional description, such as a public holiday.")
+
+    class Meta:
+        ordering = ["date"]
+        verbose_name = "non-working day"
+        verbose_name_plural = "non-working days"
+
+    def __str__(self):
+        return f"{self.date} — {self.name}" if self.name else str(self.date)
+
+
+def count_non_working_days(start_date, end_date):
+    """Count configured non-working dates after start_date through end_date."""
+    if end_date <= start_date:
+        return 0
+    return NonWorkingDay.objects.filter(date__gt=start_date, date__lte=end_date).count()
+
+
+def non_working_day_count_subquery(start_date_ref, end_date_ref):
+    """Return a correlated count for a queryset with date fields to reference."""
+    return Subquery(
+        NonWorkingDay.objects.filter(
+            date__gt=OuterRef(start_date_ref),
+            date__lte=OuterRef(end_date_ref),
+        )
+        .order_by()
+        .values(group=OuterRef("pk"))
+        .annotate(total=Count("pk"))
+        .values("total")[:1],
+        output_field=IntegerField(),
+    )
 
 
 def get_all_branch_names():

@@ -1,6 +1,5 @@
 import csv
 import time
-from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 from django.conf import settings
@@ -8,21 +7,39 @@ from django.http import FileResponse, Http404
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.paginator import Paginator
-from django.db.models import Case, Q, Count, F, OuterRef, Subquery, Value, When, DateField, DurationField, ExpressionWrapper
+from django.db.models import Case, Q, Count, F, Func, IntegerField, OuterRef, Subquery, Value, When, DateField, ExpressionWrapper
 from django.db.models.functions import Coalesce, NullIf, TruncDate
 from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from .models import (
     Correspondence, AuditLog, Attachment, Action, Notification,
     get_all_branch_names, get_branch_color_map,
     get_prefetch_first_action, get_prefetch_latest_action, notify_users,
+    non_working_day_count_subquery,
 )
 from .importer import (
     PREVIEW_LIMIT, ImportError_, flag_duplicates, import_records, parse_rows,
     rows_from_path, rows_from_stream,
 )
 from .forms import CorrespondenceForm, AttachmentForm, ActionForm, CollectionRecordForm, RegisterImportForm
+
+
+class DateDifferenceDays(Func):
+    arity = 2
+    output_field = IntegerField()
+
+    def as_sqlite(self, compiler, connection, **extra_context):
+        end_sql, end_params = compiler.compile(self.source_expressions[0])
+        start_sql, start_params = compiler.compile(self.source_expressions[1])
+        return f"CAST(julianday({end_sql}) - julianday({start_sql}) AS INTEGER)", [*end_params, *start_params]
+
+    def as_postgresql(self, compiler, connection, **extra_context):
+        end_sql, end_params = compiler.compile(self.source_expressions[0])
+        start_sql, start_params = compiler.compile(self.source_expressions[1])
+        return f"({end_sql} - {start_sql})", [*end_params, *start_params]
+
 
 @login_required
 def dashboard(request):
@@ -52,6 +69,7 @@ LIST_SORT_FIELDS = {
 @login_required
 def correspondence_list(request):
     qs = Correspondence.objects.all()
+    today = timezone.localdate()
     q = request.GET.get("q", "").strip()
     start = request.GET.get("start", "")
     end = request.GET.get("end", "")
@@ -87,11 +105,24 @@ def correspondence_list(request):
         ),
         first_addressed_date=Subquery(first_addressing_action.values("action_date")[:1], output_field=DateField()),
         registered_on_date=Coalesce(F("date_received_sent"), TruncDate("created_at"), output_field=DateField()),
+        turnaround_end_date=Coalesce(
+            F("first_addressed_date"),
+            Value(today, output_field=DateField()),
+            output_field=DateField(),
+        ),
+        non_working_day_count=Coalesce(
+            non_working_day_count_subquery("registered_on_date", "turnaround_end_date"),
+            Value(0),
+        ),
         sort_turnaround=Case(
-            When(first_addressed_date__isnull=True, then=Value(None, output_field=DurationField())),
-            When(first_addressed_date__lt=F("registered_on_date"), then=Value(timedelta(0))),
-            default=ExpressionWrapper(F("first_addressed_date") - F("registered_on_date"), output_field=DurationField()),
-            output_field=DurationField(),
+            When(first_addressed_date__isnull=True, then=Value(None, output_field=IntegerField())),
+            When(first_addressed_date__lt=F("registered_on_date"), then=Value(0)),
+            default=ExpressionWrapper(
+                DateDifferenceDays(F("first_addressed_date"), F("registered_on_date"))
+                - F("non_working_day_count"),
+                output_field=IntegerField(),
+            ),
+            output_field=IntegerField(),
         ),
     )
 
@@ -255,7 +286,21 @@ def export_csv(request):
     response["Content-Disposition"] = 'attachment; filename="correspondence-export.csv"'
     writer = csv.writer(response)
     writer.writerow(["System ID", "Direction", "Origin", "Date Received/Sent", "Date of Document", "From (Delivery)", "To (Delivery)", "From", "To", "Copy To/Thru", "Description", "Lab/Ref/Voucher/Invoice", "Supervisor Directives", "Received/Collected By", "Date Received/Collected", "Further Comments", "Status", "Turnaround (days)"])
-    for x in Correspondence.objects.prefetch_related(get_prefetch_latest_action(), get_prefetch_first_action()):
+    first_addressing_action = (
+        Action.objects.filter(correspondence=OuterRef("pk"))
+        .exclude(status="").exclude(status__iexact=Correspondence.NOT_ADDRESSED)
+        .order_by("action_date", "id")
+    )
+    rows = Correspondence.objects.annotate(
+        first_addressed_date=Subquery(first_addressing_action.values("action_date")[:1], output_field=DateField()),
+        registered_on_date=Coalesce(F("date_received_sent"), TruncDate("created_at"), output_field=DateField()),
+    ).annotate(
+        non_working_day_count=Coalesce(
+            non_working_day_count_subquery("registered_on_date", "first_addressed_date"),
+            Value(0),
+        ),
+    ).prefetch_related(get_prefetch_latest_action(), get_prefetch_first_action())
+    for x in rows:
         writer.writerow([x.reference_id, x.get_direction_display(), x.get_origin_display(), x.date_received_sent, x.date_of_document, x.sender, x.recipient, x.from_addressee, x.to_addressee, x.copy_to_thru, x.description, x.external_reference, x.supervisor_directives, x.received_collected_by, x.date_received_collected, x.further_comments, x.current_status, x.turnaround_days if x.turnaround_days is not None else ""])
     return response
 
