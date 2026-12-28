@@ -112,6 +112,9 @@ Administrators manage accounts in the app at `/users/` (sidebar: **Administratio
 
 Administrators cannot demote or deactivate their own account, which prevents locking the last administrator out. Every user-management action is written to the audit log.
 
+## Non-working days
+Administrators can maintain the non-working days calendar from **Administration → Non-working days**. Add one entry per date, with an optional description. Configured dates are excluded from turnaround and outstanding-day counts (the registration date itself is not counted, and the addressing date is excluded if it is marked non-working).
+
 ## Passwords and password reset
 - Users change their own password at **Account → Change password**.
 - Accounts flagged `must_change_password` are redirected to the change-password page until they set their own password; this is enforced by `registry.middleware.ForcePasswordChangeMiddleware`.

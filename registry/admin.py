@@ -2,7 +2,7 @@ from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.models import User
 
-from .models import Correspondence, Attachment, Action, CollectionRecord, AuditLog, Notification, UserProfile, Branch, Position, ActionDirective, ActionStatus
+from .models import Correspondence, Attachment, Action, CollectionRecord, AuditLog, Notification, UserProfile, Branch, Position, ActionDirective, ActionStatus, NonWorkingDay
 from .roles import apply_role
 
 class AttachmentInline(admin.TabularInline):
@@ -59,6 +59,14 @@ class ActionDirectiveAdmin(admin.ModelAdmin):
 class ActionStatusAdmin(admin.ModelAdmin):
     list_display = ("name", "sort_order")
     list_editable = ("sort_order",)
+    search_fields = ("name",)
+
+
+@admin.register(NonWorkingDay)
+class NonWorkingDayAdmin(admin.ModelAdmin):
+    list_display = ("date", "name")
+    list_filter = ("date",)
+    date_hierarchy = "date"
     search_fields = ("name",)
 
 
