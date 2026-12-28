@@ -1545,3 +1545,46 @@ class NonWorkingDayAdminTests(TestCase):
             NonWorkingDay.objects.get().name,
             "Christmas Day",
         )
+
+    def test_administrator_can_add_an_inclusive_date_range(self):
+        admin = get_user_model().objects.create_superuser("calendaradmin", password="pass12345!")
+        self.client.force_login(admin)
+        response = self.client.post(
+            reverse("admin:registry_nonworkingday_add"),
+            {"date": "2026-12-24", "end_date": "2026-12-26", "name": "Holiday closure"},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            list(NonWorkingDay.objects.order_by("date").values_list("date", "name")),
+            [
+                (date(2026, 12, 24), "Holiday closure"),
+                (date(2026, 12, 25), "Holiday closure"),
+                (date(2026, 12, 26), "Holiday closure"),
+            ],
+        )
+
+    def test_administrator_cannot_add_a_range_overlapping_existing_days(self):
+        admin = get_user_model().objects.create_superuser("calendaradmin", password="pass12345!")
+        self.client.force_login(admin)
+        NonWorkingDay.objects.create(date=date(2026, 12, 25), name="Christmas Day")
+
+        response = self.client.post(
+            reverse("admin:registry_nonworkingday_add"),
+            {"date": "2026-12-24", "end_date": "2026-12-26", "name": "Holiday closure"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(NonWorkingDay.objects.count(), 1)
+
+    def test_administrator_cannot_add_a_range_ending_before_it_starts(self):
+        admin = get_user_model().objects.create_superuser("calendaradmin", password="pass12345!")
+        self.client.force_login(admin)
+
+        response = self.client.post(
+            reverse("admin:registry_nonworkingday_add"),
+            {"date": "2026-12-26", "end_date": "2026-12-24", "name": "Holiday closure"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(NonWorkingDay.objects.exists())

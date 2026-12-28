@@ -1,3 +1,6 @@
+from datetime import timedelta
+
+from django import forms
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.models import User
@@ -62,12 +65,51 @@ class ActionStatusAdmin(admin.ModelAdmin):
     search_fields = ("name",)
 
 
+class NonWorkingDayAdminForm(forms.ModelForm):
+    end_date = forms.DateField(
+        required=False,
+        label="End date",
+        help_text="Leave blank for a single day. The end date is included.",
+        widget=admin.widgets.AdminDateWidget,
+    )
+
+    class Meta:
+        model = NonWorkingDay
+        fields = ("date", "name")
+        labels = {"date": "Start date"}
+
+    def clean(self):
+        cleaned_data = super().clean()
+        start_date = cleaned_data.get("date")
+        end_date = cleaned_data.get("end_date") or start_date
+
+        if start_date and end_date:
+            if end_date < start_date:
+                self.add_error("end_date", "The end date must be on or after the start date.")
+            else:
+                existing_days = NonWorkingDay.objects.filter(date__range=(start_date, end_date))
+                if self.instance.pk:
+                    existing_days = existing_days.exclude(pk=self.instance.pk)
+                if existing_days.exists():
+                    self.add_error("date", "A non-working day already exists within this date range.")
+        return cleaned_data
+
+
 @admin.register(NonWorkingDay)
 class NonWorkingDayAdmin(admin.ModelAdmin):
+    form = NonWorkingDayAdminForm
     list_display = ("date", "name")
     list_filter = ("date",)
     date_hierarchy = "date"
     search_fields = ("name",)
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        end_date = form.cleaned_data.get("end_date") or obj.date
+        NonWorkingDay.objects.bulk_create(
+            NonWorkingDay(date=obj.date + timedelta(days=offset), name=obj.name)
+            for offset in range(1, (end_date - obj.date).days + 1)
+        )
 
 
 class UserProfileInline(admin.StackedInline):
