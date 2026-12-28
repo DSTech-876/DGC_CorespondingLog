@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.conf import settings
 from django.db import models
 from django.db.models import Count, IntegerField, OuterRef, Subquery, Prefetch
@@ -145,29 +147,22 @@ class Correspondence(models.Model):
     @property
     def turnaround_days(self):
         """Days from registration until the status first changed from
-        "Not Addressed" to any other status, excluding configured non-working
-        days; None while still not addressed."""
+        "Not Addressed" to any other status, excluding weekends and configured
+        non-working days; None while still not addressed."""
         action = self.first_addressed_action
         start = self.registered_on
         if action is None or start is None:
             return None
-        elapsed = max((action.action_date - start).days, 0)
-        non_working_days = getattr(self, "non_working_day_count", None)
-        if non_working_days is None:
-            non_working_days = count_non_working_days(start, action.action_date)
-        return max(elapsed - non_working_days, 0)
+        return calculate_elapsed_working_days(start, action.action_date)
 
     @property
     def days_outstanding(self):
-        """Non-working-day-adjusted days waiting while still "Not Addressed"."""
+        """Working days waiting while still "Not Addressed", excluding weekends."""
         start = self.registered_on
         if self.first_addressed_action is not None or start is None:
             return None
         end = timezone.localdate()
-        non_working_days = getattr(self, "non_working_day_count", None)
-        if non_working_days is None:
-            non_working_days = count_non_working_days(start, end)
-        return max((end - start).days - non_working_days, 0)
+        return calculate_elapsed_working_days(start, end)
 
     @property
     def latest_action_text(self):
@@ -231,6 +226,30 @@ def count_non_working_days(start_date, end_date):
     if end_date <= start_date:
         return 0
     return NonWorkingDay.objects.filter(date__gt=start_date, date__lte=end_date).count()
+
+
+def calculate_elapsed_working_days(start_date, end_date):
+    """Count elapsed working days, excluding weekends and configured holidays.
+
+    The registration date is not counted. Dates after the start date and through
+    the end date are counted, matching the turnaround display convention.
+    """
+    if start_date is None or end_date is None or end_date <= start_date:
+        return 0
+
+    non_working_dates = set(
+        NonWorkingDay.objects.filter(
+            date__gt=start_date,
+            date__lte=end_date,
+        ).values_list("date", flat=True)
+    )
+    working_days = 0
+    current = start_date + timedelta(days=1)
+    while current <= end_date:
+        if current.weekday() < 5 and current not in non_working_dates:
+            working_days += 1
+        current += timedelta(days=1)
+    return working_days
 
 
 def non_working_day_count_subquery(start_date_ref, end_date_ref):
